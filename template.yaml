@@ -1,0 +1,133 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Downstream MVP infrastructure skeleton
+
+Parameters:
+  DeploymentRegion:
+    Type: String
+    Default: eu-west-1
+    AllowedValues:
+      - eu-west-1
+      - af-south-1
+    Description: Application region label. SAM deployment still selects the actual CloudFormation region.
+  BudgetAmountUsd:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    Description: Monthly AWS cost budget amount in USD.
+  BudgetNotificationEmail:
+    Type: String
+    Default: ''
+    Description: Email for AWS Budgets notifications. Leave empty to omit the budget resource.
+
+Conditions:
+  CreateBudget: !Not
+    - !Equals
+      - !Ref BudgetNotificationEmail
+      - ''
+
+Resources:
+  IncidentTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub downstream-incidents-${AWS::StackName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      Tags:
+        - Key: Application
+          Value: Downstream
+
+  CostBudget:
+    Condition: CreateBudget
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub downstream-monthly-${AWS::StackName}
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref BudgetAmountUsd
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetNotificationEmail
+
+  PrivatePhotosBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbandonedMultipartUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+      Tags:
+        - Key: Application
+          Value: Downstream
+
+  OrganisationUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub downstream-users-${AWS::StackName}
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      UsernameConfiguration:
+        CaseSensitive: false
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+
+Outputs:
+  DeploymentRegion:
+    Description: Region label selected for the application
+    Value: !Ref DeploymentRegion
+  IncidentTableName:
+    Description: DynamoDB incident table
+    Value: !Ref IncidentTable
+  PrivatePhotosBucketName:
+    Description: Private incident photo bucket
+    Value: !Ref PrivatePhotosBucket
+  OrganisationUserPoolId:
+    Description: Cognito organisation user pool
+    Value: !Ref OrganisationUserPool
