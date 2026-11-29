@@ -14,7 +14,7 @@ are design references. The prototype uses sample data and is not a deployed appl
 ## Repository layout
 
 - `design/` - HTML prototype and future design exports.
-- `frontend/` - Vite, React, and TypeScript application (added in later phases).
+- `frontend/` - Vite, React, TypeScript, and MapLibre citizen preview.
 - `backend/` - SAM application and Node.js 20 TypeScript handlers (added in later phases).
 - `template.yaml` - AWS SAM infrastructure skeleton.
 - `PLAN.md` - screens, tokens, components, data, and interactions.
@@ -29,21 +29,57 @@ are design references. The prototype uses sample data and is not a deployed appl
 - Automated category hints, if added, are labelled `Suggested`, never `Verified`.
 - Every demo screen and dataset must be explicitly labelled `Sample data`.
 
-## Local setup
+## Run the citizen preview locally
 
 Requirements:
 
-- Node.js 20
+- Node.js 20 or newer
 - npm
+
+Install dependencies and start Vite:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open the localhost URL printed by Vite (by default `http://127.0.0.1:5173`).
+The local preview stores report metadata in this browser's local storage; it does
+not upload photos or send report data to a backend. Sample incidents are labelled
+as sample data. Local reports are also marked as sample/local preview records.
+
+The app can be pointed at an HTTP API by setting `VITE_API_BASE_URL` in a local
+`.env.local` file under `frontend/`. The public `GET /reports` endpoint must return
+an array of reports or `{ "reports": [...] }` containing approximate coordinates
+only. `POST /reports` accepts category, description, exact latitude/longitude, and
+photo content type; it must return `{ "reportId": "...", "uploadUrl": "..." }`
+(or use `id` instead of `reportId`). The client uploads the compressed photo to
+that short-lived URL using `PUT`, then looks up the resulting report in `GET
+/reports`. Do not expose private photo URLs or exact coordinates in any public
+response.
+
+Run the frontend checks from `frontend/`:
+
+```powershell
+npm test
+npm run build
+npm audit
+```
+
+## Backend and AWS
+
+The SAM template is an infrastructure skeleton; API handlers and frontend hosting
+are not implemented yet.
+
+Requirements for backend/deployment work:
+
 - AWS SAM CLI
 - AWS CLI
 - Git
 
 Do not place AWS credentials or secrets in files under this repository. Configure an
 AWS CLI profile locally and pass that profile to deployment commands.
-
-The scaffold is not yet a runnable frontend or API. Phase 1 will add commands for
-installing dependencies and running the Vite development server.
 
 ## AWS setup
 
