@@ -15,8 +15,9 @@ are design references. The prototype uses sample data and is not a deployed appl
 
 - `design/` - HTML prototype and future design exports.
 - `frontend/` - Vite, React, TypeScript, and MapLibre citizen preview.
-- `backend/` - SAM application and Node.js 20 TypeScript handlers (added in later phases).
-- `template.yaml` - AWS SAM infrastructure skeleton.
+- `backend/` - Node.js 20 TypeScript report Lambdas and Vitest tests.
+- `template.yaml` - AWS SAM infrastructure and HTTP API.
+- `samconfig.toml` - local deployment defaults, including the default AWS region.
 - `PLAN.md` - screens, tokens, components, data, and interactions.
 
 ## MVP rules
@@ -52,12 +53,12 @@ as sample data. Local reports are also marked as sample/local preview records.
 The app can be pointed at an HTTP API by setting `VITE_API_BASE_URL` in a local
 `.env.local` file under `frontend/`. The public `GET /reports` endpoint must return
 an array of reports or `{ "reports": [...] }` containing approximate coordinates
-only. `POST /reports` accepts category, description, exact latitude/longitude, and
-photo content type; it must return `{ "reportId": "...", "uploadUrl": "..." }`
-(or use `id` instead of `reportId`). The client uploads the compressed photo to
-that short-lived URL using `PUT`, then looks up the resulting report in `GET
-/reports`. Do not expose private photo URLs or exact coordinates in any public
-response.
+only. `POST /reports` accepts category, description, exact latitude/longitude,
+`photoContentType`, and `photoSizeBytes`; it returns `reportId`, `uploadUrl`, and
+the presigned `uploadFields` object. The client uploads the compressed photo to
+that short-lived URL using a multipart `POST`, then looks up the resulting
+report in `GET /reports`. Do not expose private photo URLs or exact coordinates
+in any public response.
 
 Run the frontend checks from `frontend/`:
 
@@ -67,26 +68,34 @@ npm run build
 npm audit
 ```
 
-## Backend and AWS
+## Backend checks
 
-The SAM template is an infrastructure skeleton; API handlers and frontend hosting
-are not implemented yet.
+The first public API slice is implemented and SAM-buildable, but it has not been
+deployed. The browser remains in local sample mode until `VITE_API_BASE_URL` is
+configured to a deployed or local API endpoint. From `backend/`, install and test:
+
+```powershell
+npm install
+npm test
+npm run typecheck
+```
 
 Requirements for backend/deployment work:
 
 - AWS SAM CLI
 - AWS CLI
+- Docker for `sam local`
 - Git
 
 Do not place AWS credentials or secrets in files under this repository. Configure an
 AWS CLI profile locally and pass that profile to deployment commands.
 
-## AWS setup
+## AWS region and deployment
 
-The template uses a parameter for its application-region label. The default is
-`eu-west-1`. CloudFormation resources are actually created in the region selected
-by `sam deploy --region`. Verify that all required AWS services and quotas are
-available before choosing `af-south-1`.
+`samconfig.toml` selects `eu-west-1` by default. AWS region is a deployment
+setting, not a CloudFormation parameter: `sam deploy --region af-south-1`
+changes the actual stack region. Check service availability, quotas, and pricing
+before switching regions.
 
 Use this preflight command to validate the template:
 
@@ -97,11 +106,14 @@ sam validate --lint --template-file template.yaml
 To build the SAM application, without deploying:
 
 ```powershell
+$env:PATH = "$PWD\backend\node_modules\.bin;$env:PATH"
 sam build --template-file template.yaml
 ```
 
 AWS deployment will not be run automatically. Before deployment, the operator must
-review the change set and explicitly approve it.
+review the change set and explicitly approve it. Deployment creates billable AWS
+resources, including DynamoDB indexes and S3 storage. Configure
+`BudgetNotificationEmail` to create the optional 80%-of-budget notification.
 
 Example deployment command (replace only the AWS CLI profile name):
 
@@ -109,25 +121,40 @@ Example deployment command (replace only the AWS CLI profile name):
 sam deploy --guided --region eu-west-1 --profile YOUR_LOCAL_AWS_PROFILE
 ```
 
+The checked-in `samconfig.toml` includes `confirm_changeset = true`; pass
+`--region af-south-1` only after deciding on that region. This command has not
+been run.
+
 Required account configuration is environment-specific:
 
-- Cognito organisation users and groups `admin` and `responder` are added in later phases.
-- A budget notification email is supplied through a SAM parameter or AWS account console.
-- A frontend origin is restricted by CORS configuration after CloudFront is deployed.
+- The default allowed origin is `http://127.0.0.1:5173`. Override `AppOrigin` for a deployed frontend.
+- A budget notification email is supplied through a SAM parameter.
+- Cognito organisation groups and protected dashboard routes are added in a later phase.
+- The frontend can connect to the API by setting `VITE_API_BASE_URL`; photo uploads use the returned short-lived S3 URL.
 
 ## Verification
 
-The Phase 0 implementation should be validated with:
+The infrastructure can be preflighted from the repository root with:
 
 ```powershell
-git status
 sam validate --lint --template-file template.yaml
+$env:PATH = "$PWD\backend\node_modules\.bin;$env:PATH"
 sam build --template-file template.yaml
 ```
+
+Backend logic checks are documented in [backend/README.md](./backend/README.md).
+
+At present, `sam validate --lint` reports the explicit Node.js 20 lifecycle
+warning described above; basic SAM template validation and SAM build are separate
+checks. Do not deploy until the Lambda runtime choice is confirmed.
 
 ## Data protection caution
 
 Zimbabwean data protection obligations and AWS availability/pricing in the
 selected region must be checked with qualified advice before production. This
 repository does not make a legal or compliance determination.
+
+The initial create endpoint uses `moderate` as a neutral starting severity until
+the category/confirmation/repeat-report severity rule is implemented and agreed
+in the next backend phase.
 

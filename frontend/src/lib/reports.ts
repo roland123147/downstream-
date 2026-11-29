@@ -180,6 +180,7 @@ export async function createPublicReport(
         exactLat: input.latitude,
         exactLng: input.longitude,
         photoContentType: input.photo.type,
+        photoSizeBytes: input.photo.size,
       }),
     });
     if (!response.ok) {
@@ -196,17 +197,27 @@ export async function createPublicReport(
         : typeof body.id === "string"
           ? body.id
           : null;
-    if (typeof body.uploadUrl !== "string" || !reportId) {
+    if (
+      typeof body.uploadUrl !== "string" ||
+      !reportId ||
+      !body.uploadFields ||
+      typeof body.uploadFields !== "object" ||
+      Array.isArray(body.uploadFields) ||
+      !Object.values(body.uploadFields).every(
+        (value) => typeof value === "string",
+      )
+    ) {
       throw new Error(
-        "The reports API must return a report ID and a presigned photo upload URL.",
+        "The reports API must return a report ID and a presigned photo upload form.",
       );
     }
 
-    const upload = await fetch(body.uploadUrl, {
-      method: "PUT",
-      headers: { "content-type": input.photo.type },
-      body: input.photo,
-    });
+    const formData = new FormData();
+    for (const [key, value] of Object.entries(body.uploadFields)) {
+      formData.append(key, value);
+    }
+    formData.append("file", input.photo, "report.jpg");
+    const upload = await fetch(body.uploadUrl, { method: "POST", body: formData });
     if (!upload.ok) {
       throw new Error(`Photo upload failed (HTTP ${upload.status}).`);
     }

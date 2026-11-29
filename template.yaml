@@ -3,13 +3,10 @@ Transform: AWS::Serverless-2016-10-31
 Description: Downstream MVP infrastructure skeleton
 
 Parameters:
-  DeploymentRegion:
+  AppOrigin:
     Type: String
-    Default: eu-west-1
-    AllowedValues:
-      - eu-west-1
-      - af-south-1
-    Description: Application region label. SAM deployment still selects the actual CloudFormation region.
+    Default: http://127.0.0.1:5173
+    Description: Exact frontend origin allowed to call the public API and upload photos.
   BudgetAmountUsd:
     Type: Number
     Default: 5
@@ -27,6 +24,24 @@ Conditions:
       - ''
 
 Resources:
+  ReportsApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref AppOrigin
+        AllowHeaders:
+          - content-type
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        MaxAge: 300
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 30
+        ThrottlingRateLimit: 15
+
   IncidentTable:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -41,17 +56,41 @@ Resources:
           AttributeType: S
         - AttributeName: GSI1SK
           AttributeType: S
+        - AttributeName: GSI2PK
+          AttributeType: S
+        - AttributeName: GSI2SK
+          AttributeType: S
+        - AttributeName: GSI3PK
+          AttributeType: S
+        - AttributeName: GSI3SK
+          AttributeType: S
       KeySchema:
         - AttributeName: PK
           KeyType: HASH
         - AttributeName: SK
           KeyType: RANGE
       GlobalSecondaryIndexes:
-        - IndexName: GSI1
+        - IndexName: PublicFeedIndex
           KeySchema:
             - AttributeName: GSI1PK
               KeyType: HASH
             - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: StatusIndex
+          KeySchema:
+            - AttributeName: GSI2PK
+              KeyType: HASH
+            - AttributeName: GSI2SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GeohashIndex
+          KeySchema:
+            - AttributeName: GSI3PK
+              KeyType: HASH
+            - AttributeName: GSI3SK
               KeyType: RANGE
           Projection:
             ProjectionType: ALL
@@ -92,6 +131,17 @@ Resources:
         BlockPublicPolicy: true
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins:
+              - !Ref AppOrigin
+            AllowedMethods:
+              - POST
+            AllowedHeaders:
+              - content-type
+            ExposedHeaders:
+              - etag
+            MaxAge: 300
       LifecycleConfiguration:
         Rules:
           - Id: AbandonedMultipartUploads
@@ -101,6 +151,82 @@ Resources:
       Tags:
         - Key: Application
           Value: Downstream
+
+  CreateReportFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: src/reports/create.handler
+      Runtime: nodejs20.x
+      MemorySize: 128
+      Timeout: 10
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref IncidentTable
+          PHOTOS_BUCKET_NAME: !Ref PrivatePhotosBucket
+      Policies:
+        - Statement:
+            - Sid: CreateIncident
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt IncidentTable.Arn
+            - Sid: UploadIncidentPhoto
+              Effect: Allow
+              Action:
+                - s3:PutObject
+              Resource: !Sub '${PrivatePhotosBucket.Arn}/reports/*'
+      Events:
+        CreateReport:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ReportsApi
+            Path: /reports
+            Method: POST
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Bundle: true
+        Minify: true
+        Target: es2022
+        EntryPoints:
+          - src/reports/create.ts
+
+  ListReportsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: src/reports/list.handler
+      Runtime: nodejs20.x
+      MemorySize: 128
+      Timeout: 10
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref IncidentTable
+      Policies:
+        - Statement:
+            - Sid: ListPublicIncidents
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !GetAtt IncidentTable.Arn
+                - !Sub '${IncidentTable.Arn}/index/PublicFeedIndex'
+      Events:
+        ListReports:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ReportsApi
+            Path: /reports
+            Method: GET
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Bundle: true
+        Minify: true
+        Target: es2022
+        EntryPoints:
+          - src/reports/list.ts
 
   OrganisationUserPool:
     Type: AWS::Cognito::UserPool
@@ -119,9 +245,9 @@ Resources:
           RequireSymbols: true
 
 Outputs:
-  DeploymentRegion:
-    Description: Region label selected for the application
-    Value: !Ref DeploymentRegion
+  ReportsApiUrl:
+    Description: Public API endpoint
+    Value: !GetAtt ReportsApi.ApiEndpoint
   IncidentTableName:
     Description: DynamoDB incident table
     Value: !Ref IncidentTable
