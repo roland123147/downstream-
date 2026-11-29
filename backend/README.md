@@ -50,11 +50,14 @@ From the repository root:
 
 ```powershell
 sam validate --lint --template-file template.yaml
+$env:PATH = "$PWD\backend\node_modules\.bin;$env:PATH"
 sam build --template-file template.yaml
 ```
 
 SAM local API execution additionally requires Docker and a local DynamoDB
 endpoint. No AWS credentials are needed for unit tests or template build.
+The lint command reports the requested Node.js 20 runtime lifecycle warning;
+the basic validation and SAM build pass.
 
 ## Remaining backend work
 
