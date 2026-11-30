@@ -1,3 +1,11 @@
+import {
+  getQueuedReportCount,
+  getQueuedReports,
+  removeQueuedReport,
+  saveQueuedReport,
+  type QueuedReport,
+} from "./offline-queue";
+
 export type Category =
   | "flooding_drains"
   | "sewage"
@@ -33,6 +41,8 @@ export const CATEGORY_LABELS: Record<Category, string> = {
 };
 
 const STORAGE_KEY = "downstream.local-preview.reports.v1";
+const DEVICE_ID_KEY = "downstream.device-id.v1";
+const CONFIRMED_REPORTS_KEY = "downstream.local-preview.confirmed.v1";
 const PUBLIC_REPORT_FIELDS = new Set([
   "id",
   "category",
@@ -166,24 +176,62 @@ export interface CreatePublicReport {
   longitude: number;
 }
 
-export async function createPublicReport(
+class RetryableReportError extends Error {}
+
+export function isRetryableReportError(error: unknown): boolean {
+  return error instanceof RetryableReportError;
+}
+
+function getDeviceId(): string {
+  let deviceId = localStorage.getItem(DEVICE_ID_KEY);
+  if (!deviceId) {
+    deviceId = crypto.randomUUID();
+    localStorage.setItem(DEVICE_ID_KEY, deviceId);
+  }
+  return deviceId;
+}
+
+async function uploadPublicReport(
   input: CreatePublicReport,
+  clientRequestId: string,
 ): Promise<PublicReport> {
   const baseUrl = apiBaseUrl();
   if (baseUrl) {
-    const response = await fetch(`${baseUrl.replace(/\/$/, "")}/reports`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        category: input.category,
-        description: input.description,
-        exactLat: input.latitude,
-        exactLng: input.longitude,
-        photoContentType: input.photo.type,
-        photoSizeBytes: input.photo.size,
-      }),
-    });
+    const photoDigest = await crypto.subtle.digest(
+      "SHA-256",
+      await input.photo.arrayBuffer(),
+    );
+    const photoSha256 = Array.from(new Uint8Array(photoDigest), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("");
+    let response: Response;
+    try {
+      response = await fetch(`${baseUrl.replace(/\/$/, "")}/reports`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-device-id": getDeviceId(),
+        },
+        body: JSON.stringify({
+          clientRequestId,
+          category: input.category,
+          description: input.description,
+          exactLat: input.latitude,
+          exactLng: input.longitude,
+          photoContentType: input.photo.type,
+          photoSizeBytes: input.photo.size,
+          photoSha256,
+        }),
+      });
+    } catch {
+      throw new RetryableReportError("Network unavailable; report can be queued.");
+    }
     if (!response.ok) {
+      if (response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500) {
+        throw new RetryableReportError(
+          `Report service is unavailable (HTTP ${response.status}).`,
+        );
+      }
       throw new Error(`Could not submit report (HTTP ${response.status}).`);
     }
     const result: unknown = await response.json();
@@ -217,8 +265,18 @@ export async function createPublicReport(
       formData.append(key, value);
     }
     formData.append("file", input.photo, "report.jpg");
-    const upload = await fetch(body.uploadUrl, { method: "POST", body: formData });
+    let upload: Response;
+    try {
+      upload = await fetch(body.uploadUrl, { method: "POST", body: formData });
+    } catch {
+      throw new RetryableReportError("Photo upload could not connect.");
+    }
     if (!upload.ok) {
+      if (upload.status === 408 || upload.status === 425 || upload.status === 429 || upload.status >= 500) {
+        throw new RetryableReportError(
+          `Photo upload is unavailable (HTTP ${upload.status}).`,
+        );
+      }
       throw new Error(`Photo upload failed (HTTP ${upload.status}).`);
     }
 
@@ -235,7 +293,7 @@ export async function createPublicReport(
   const roundedLat = Math.round(input.latitude * 1_000) / 1_000;
   const roundedLng = Math.round(input.longitude * 1_000) / 1_000;
   const report: PublicReport = {
-    id: `LOCAL-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+    id: `LOCAL-${clientRequestId.slice(0, 8).toUpperCase()}`,
     category: input.category,
     severity: "moderate",
     status: "open",
@@ -244,13 +302,198 @@ export async function createPublicReport(
     publicZone: "Approximate Harare area",
     approximateLat: roundedLat,
     approximateLng: roundedLng,
-    confirmationCount: 1,
+    confirmationCount: 0,
     createdAt: new Date().toISOString(),
     sampleData: true,
   };
   const reports = loadLocalReports();
   saveLocalReports([report, ...reports]);
   return report;
+}
+
+export async function createPublicReport(
+  input: CreatePublicReport,
+  clientRequestId = crypto.randomUUID(),
+): Promise<PublicReport> {
+  return uploadPublicReport(input, clientRequestId);
+}
+
+export async function queuePublicReport(
+  input: CreatePublicReport,
+  clientRequestId = crypto.randomUUID(),
+): Promise<number> {
+  const queued: QueuedReport = {
+    ...input,
+    clientRequestId,
+    queuedAt: new Date().toISOString(),
+  };
+  await saveQueuedReport(queued);
+  return getQueuedReportCount();
+}
+
+export async function getPendingReportCount(): Promise<number> {
+  return getQueuedReportCount();
+}
+
+export async function syncQueuedReports(): Promise<{
+  reports: PublicReport[];
+  pendingCount: number;
+}> {
+  const pending = await getQueuedReports();
+  const reports: PublicReport[] = [];
+  for (const queued of pending) {
+    try {
+      reports.push(await uploadPublicReport(queued, queued.clientRequestId));
+      await removeQueuedReport(queued.clientRequestId);
+    } catch (error) {
+      if (error instanceof RetryableReportError) break;
+      throw error;
+    }
+  }
+  return { reports, pendingCount: await getQueuedReportCount() };
+}
+
+export interface NearbyPublicReport {
+  id: string;
+  category: Category;
+  severity: Severity;
+  status: ReportStatus;
+  publicZone: string;
+  distanceMeters: number;
+}
+
+export async function getNearbyPublicReports(
+  latitude: number,
+  longitude: number,
+): Promise<NearbyPublicReport[]> {
+  const baseUrl = apiBaseUrl();
+  if (!baseUrl) return [];
+  let response: Response;
+  try {
+    response = await fetch(
+      `${baseUrl.replace(/\/$/, "")}/reports/nearby?lat=${encodeURIComponent(latitude)}&lng=${encodeURIComponent(longitude)}`,
+    );
+  } catch {
+    throw new RetryableReportError("Nearby report lookup is unavailable.");
+  }
+  if (!response.ok) {
+    throw new Error(`Could not check nearby reports (HTTP ${response.status}).`);
+  }
+  const result: unknown = await response.json();
+  if (
+    !result ||
+    typeof result !== "object" ||
+    !("reports" in result) ||
+    !Array.isArray(result.reports)
+  ) {
+    throw new Error("The nearby reports API returned an unexpected response.");
+  }
+  return result.reports.map((report: unknown) => {
+    if (
+      !report ||
+      typeof report !== "object" ||
+      !("id" in report) ||
+      typeof report.id !== "string" ||
+      !("category" in report) ||
+      !(
+        report.category === "flooding_drains" ||
+        report.category === "sewage" ||
+        report.category === "polluted_stream"
+      ) ||
+      !("severity" in report) ||
+      !(report.severity === "critical" || report.severity === "serious" || report.severity === "moderate") ||
+      !("status" in report) ||
+      !(report.status === "open" || report.status === "acknowledged" || report.status === "in_progress" || report.status === "resolved") ||
+      !("publicZone" in report) ||
+      typeof report.publicZone !== "string" ||
+      !("distanceMeters" in report) ||
+      typeof report.distanceMeters !== "number" ||
+      Object.keys(report).some(
+        (key) =>
+          ![
+            "id",
+            "category",
+            "severity",
+            "status",
+            "publicZone",
+            "distanceMeters",
+          ].includes(key),
+      )
+    ) {
+      throw new Error("The nearby reports API returned invalid public data.");
+    }
+    return {
+      id: report.id,
+      category: report.category,
+      severity: report.severity,
+      status: report.status,
+      publicZone: report.publicZone,
+      distanceMeters: report.distanceMeters,
+    };
+  });
+}
+
+export async function confirmPublicReport(
+  reportId: string,
+): Promise<{ confirmationCount: number; severity?: Severity; alreadyConfirmed: boolean }> {
+  const baseUrl = apiBaseUrl();
+  if (baseUrl) {
+    const response = await fetch(
+      `${baseUrl.replace(/\/$/, "")}/reports/${encodeURIComponent(reportId)}/confirm`,
+      {
+        method: "POST",
+        headers: { "x-device-id": getDeviceId() },
+      },
+    );
+    if (!response.ok) {
+      throw new Error(`Could not confirm report (HTTP ${response.status}).`);
+    }
+    const result: unknown = await response.json();
+    if (
+      !result ||
+      typeof result !== "object" ||
+      !("confirmationCount" in result) ||
+      typeof result.confirmationCount !== "number" ||
+      !("alreadyConfirmed" in result) ||
+      typeof result.alreadyConfirmed !== "boolean"
+    ) {
+      throw new Error("The confirmation API returned an unexpected response.");
+    }
+    return {
+      confirmationCount: result.confirmationCount,
+      alreadyConfirmed: result.alreadyConfirmed,
+      ...("severity" in result &&
+      (result.severity === "critical" ||
+        result.severity === "serious" ||
+        result.severity === "moderate")
+        ? { severity: result.severity }
+        : {}),
+    };
+  }
+
+  const confirmedIds = JSON.parse(
+    localStorage.getItem(CONFIRMED_REPORTS_KEY) ?? "[]",
+  ) as string[];
+  const reports = loadLocalReports();
+  const report = reports.find((item) => item.id === reportId);
+  if (!report) throw new Error("Report was not found.");
+  if (confirmedIds.includes(reportId)) {
+    return {
+      confirmationCount: report.confirmationCount,
+      alreadyConfirmed: true,
+    };
+  }
+  const updatedCount = report.confirmationCount + 1;
+  saveLocalReports(
+    reports.map((item) =>
+      item.id === reportId ? { ...item, confirmationCount: updatedCount } : item,
+    ),
+  );
+  localStorage.setItem(
+    CONFIRMED_REPORTS_KEY,
+    JSON.stringify([...confirmedIds, reportId]),
+  );
+  return { confirmationCount: updatedCount, alreadyConfirmed: false };
 }
 
 export function relativeTime(createdAt: string): string {

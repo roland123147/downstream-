@@ -311,6 +311,32 @@ p {
   text-align: right;
 }
 
+.pending-note {
+  color: var(--mute);
+  font-size: 11px;
+}
+
+.nearby-matches {
+  display: grid;
+  gap: 5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: var(--body);
+  background: var(--well);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.nearby-matches strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.confirm-button {
+  margin-left: auto;
+}
+
 .filters {
   display: flex;
   align-items: end;

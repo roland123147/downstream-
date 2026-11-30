@@ -1,40 +1,83 @@
 # Backend
 
-The first backend slice adds the public report API:
+The public report API currently includes:
 
-- `POST /reports` validates a category, description, exact coordinates, and JPEG
-  content type/size; writes an incident item; and returns a five-minute S3
-  presigned POST form. The S3 policy enforces the 150 KiB upload ceiling.
-- `GET /reports` returns public report fields only, using the center of the
-  report's precision-7 geohash cell, supports category and severity filters,
-  and currently returns up to the latest 100 evaluated records (pagination is
-  not implemented in this slice).
+- `POST /reports`: validates the three categories, coordinates, a client request
+  ID, JPEG size/type and photo digest; stores the incident; returns a public-safe
+  report plus a five-minute presigned S3 POST form. The S3 policy limits uploads
+  to 150 KiB. Repeated requests with the same request ID and payload reuse the
+  same incident, supporting safe offline retries.
+- `GET /reports`: returns public fields only, using the center of the precision-7
+  geohash cell. It supports category and severity filters and evaluates up to
+  the latest 100 records; pagination is not implemented.
+- `GET /reports/nearby?lat=<latitude>&lng=<longitude>`: checks neighboring
+  geohash cells and returns matches within 50m. It returns only a report ID,
+  category, severity, status, approximate zone and rounded distance; exact
+  coordinates are used only inside the Lambda and never returned.
+- `POST /reports/{id}/confirm`: records one confirmation per hashed device ID
+  and incident. A repeated confirmation returns the existing count without
+  incrementing it.
 
-Both routes use Zod schemas. The API Gateway HTTP API restricts CORS to the
-configured app origin and applies route throttling. Lambda roles are separate
-and limited to their required DynamoDB/S3 actions.
+The report form queues retryable requests in IndexedDB when the API or photo
+upload is unavailable. The queue retains the same client request ID and photo
+and retries when connectivity returns. The production app shell is cached by a
+service worker; map tiles and remote fonts are not available offline.
+
+Every request handler validates its inputs with Zod. API Gateway restricts CORS
+to the configured app origin and applies route throttling. Lambda roles are
+separate and limited to their required DynamoDB/S3 actions.
 
 ## DynamoDB access patterns
 
-The table stores an incident and its future confirmations as items in one table:
+The single table stores incidents, confirmations and expiring rate counters:
 
 | Item | Partition key | Sort key |
 |---|---|---|
 | Incident | `INCIDENT#<id>` | `METADATA` |
 | Confirmation | `INCIDENT#<id>` | `CONFIRMATION#<device-hash>` |
+| Rate counter | `RATELIMIT#<subject-hash>` | `WINDOW#<hour-start>` |
 
 Incident indexes:
 
 - `PublicFeedIndex`: `FEED#HARARE` and creation time, for the public feed.
-- `StatusIndex`: `STATUS#<status>` and creation time, for organisation queues.
+- `StatusIndex`: `STATUS#<status>` and creation time, reserved for organisation
+  queues.
 - `GeohashIndex`: `GEO#<precision-7-geohash>` and creation time, for nearby
-  candidate lookup. A future nearby endpoint must query the relevant neighboring
-  cells and calculate actual distance before identifying a duplicate.
+  candidate lookup.
 
 Precision-7 geohash keys are query buckets, not an assertion that all points in
-one cell are within 50m. The full precision-9 hash and exact coordinates remain
-on the private incident item. Public serialization is an explicit field
-allowlist; it does not return exact coordinates, geohash, photo key, or upload URL.
+one cell are within 50m. Nearby lookup checks the surrounding cells and then
+uses the stored exact coordinates with a haversine distance calculation.
+Exact coordinates and the full precision-9 geohash remain on private incident
+items. Public serialization uses an explicit allowlist.
+
+Rate counters use atomic conditional updates and DynamoDB TTL. Report limits
+are 5 per device and 20 per IP per hour; confirmation limits are 30 per device
+and 60 per IP per hour. Device IDs and IPs are SHA-256 hashed before storage.
+Device IDs are client supplied and can be reset or spoofed, so these limits are
+abuse controls rather than authentication. API Gateway throttling provides an
+additional route-level limit.
+
+## Severity rule
+
+Severity is deterministic and contains no ML:
+
+- Base severity: Flooding & Drains = `serious`, Sewage = `serious`, Polluted
+  Stream = `moderate`.
+- At 3 or more distinct confirmations, raise one severity level.
+- If another distinct report is within 50m, raise one severity level for each
+  affected report.
+- Apply both escalations when both conditions hold; cap at `critical`.
+
+When a repeat is created, the new incident and up to 99 matching existing
+incidents are updated together with a DynamoDB transaction. `Community Verified`
+continues to mean at least 2 distinct confirmations; severity thresholds do not
+change that label.
+
+The client sends a SHA-256 photo digest as part of the idempotency fingerprint.
+The current upload policy does not independently verify the uploaded bytes
+against that digest; it is used to distinguish report retries, not as a content
+integrity guarantee.
 
 ## Local checks
 
@@ -57,18 +100,18 @@ sam build --template-file template.yaml
 SAM local API execution additionally requires Docker and a local DynamoDB
 endpoint. No AWS credentials are needed for unit tests or template build.
 The lint command reports the requested Node.js 20 runtime lifecycle warning;
-the basic validation and SAM build pass.
+the basic validation and SAM build are separate checks.
 
-## Remaining backend work
+## Remaining work and cautions
 
-This slice does not yet include confirmation, nearby lookup, per-device rate
-limits, severity escalation, Cognito authorisation, organisation routes, monthly
-summaries, alerts, or server-side photo moderation/EXIF verification.
-It validates WGS-84 coordinate ranges but does not yet enforce a Harare boundary;
-agree on an authoritative boundary dataset before opening the API to public use.
-
-The citizen app re-encodes photos to JPEG before upload, which removes embedded
-metadata in the intended client flow. S3 remains private and there is no
-organisation photo-download route yet. Before such a route is added, photo
-metadata removal must also be enforced server-side so callers cannot bypass the
-client processing.
+- The API validates WGS-84 coordinate ranges but does not enforce an
+  authoritative Harare boundary. Agree on and add a boundary dataset before
+  public launch.
+- There are no Cognito-protected organisation routes, monthly summaries,
+  alerts, or server-side photo moderation/EXIF verification yet.
+- The client re-encodes photos to JPEG, removing EXIF in the intended flow.
+  Direct callers can bypass that processing. Keep the bucket private and do not
+  expose photo URLs; server-side sanitization is required before organisation
+  photo downloads are added.
+- The requested Node.js 20 Lambda runtime has a lifecycle warning from SAM.
+  Confirm a supported runtime before deploying.

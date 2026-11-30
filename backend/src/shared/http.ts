@@ -1,11 +1,16 @@
 import type { HttpResponse } from "./model";
 
-export function jsonResponse(statusCode: number, body: unknown): HttpResponse {
+export function jsonResponse(
+  statusCode: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+): HttpResponse {
   return {
     statusCode,
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
+      ...headers,
     },
     body: JSON.stringify(body),
   };

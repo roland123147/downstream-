@@ -46,19 +46,23 @@ npm run dev
 ```
 
 Open the localhost URL printed by Vite (by default `http://127.0.0.1:5173`).
-The local preview stores report metadata in this browser's local storage; it does
-not upload photos or send report data to a backend. Sample incidents are labelled
-as sample data. Local reports are also marked as sample/local preview records.
+Without `VITE_API_BASE_URL`, the preview stores report metadata in this browser
+and does not upload photos or send report data to a backend. Sample incidents
+are labelled as sample data. Local reports are also marked as sample/local
+preview records.
 
 The app can be pointed at an HTTP API by setting `VITE_API_BASE_URL` in a local
-`.env.local` file under `frontend/`. The public `GET /reports` endpoint must return
-an array of reports or `{ "reports": [...] }` containing approximate coordinates
-only. `POST /reports` accepts category, description, exact latitude/longitude,
-`photoContentType`, and `photoSizeBytes`; it returns `reportId`, `uploadUrl`, and
-the presigned `uploadFields` object. The client uploads the compressed photo to
-that short-lived URL using a multipart `POST`, then looks up the resulting
-report in `GET /reports`. Do not expose private photo URLs or exact coordinates
-in any public response.
+`.env.local` file under `frontend/`. The public `GET /reports` endpoint returns
+approximate coordinates only. `POST /reports` accepts a client-generated request
+ID, category, description, exact latitude/longitude, JPEG size/type and
+SHA-256 photo digest; it also requires an `X-Device-Id` header. The API returns
+the public-safe report, a short-lived `uploadUrl` and the presigned `uploadFields`
+object. The client uploads the compressed photo using a multipart `POST`.
+`GET /reports/nearby` returns only minimal report details and rounded distance;
+`POST /reports/{id}/confirm` accepts the same device header and counts a device
+once per report. Retryable offline submissions are held in IndexedDB and synced
+when the browser reconnects. Never expose exact coordinates or private photo
+URLs in public responses.
 
 Run the frontend checks from `frontend/`:
 
@@ -154,7 +158,7 @@ Zimbabwean data protection obligations and AWS availability/pricing in the
 selected region must be checked with qualified advice before production. This
 repository does not make a legal or compliance determination.
 
-The initial create endpoint uses `moderate` as a neutral starting severity until
-the category/confirmation/repeat-report severity rule is implemented and agreed
-in the next backend phase.
+The agreed MVP severity rule and rate limits are documented in
+[backend/README.md](./backend/README.md). These are deterministic thresholds,
+not an automated verification or AI assessment.
 

@@ -33,9 +33,17 @@ export interface IncidentItem {
   title: string;
   description: string;
   photoKey: string;
+  requestFingerprint: string;
+  repeatReportCount: number;
   confirmationCount: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ConfirmationItem {
+  PK: string;
+  SK: `CONFIRMATION#${string}`;
+  createdAt: string;
 }
 
 export interface PublicReport {
@@ -58,8 +66,10 @@ export interface ReportFilters {
 }
 
 export interface ReportStore {
-  create(item: IncidentItem): Promise<void>;
+  create(item: IncidentItem, nearbyRepeats?: IncidentItem[]): Promise<IncidentItem>;
+  get(id: string): Promise<IncidentItem | null>;
   list(filters: ReportFilters): Promise<IncidentItem[]>;
+  nearby(latitude: number, longitude: number): Promise<IncidentItem[]>;
 }
 
 export interface PhotoUploadSigner {
@@ -73,12 +83,59 @@ export interface HttpEvent {
   body?: string;
   isBase64Encoded?: boolean;
   queryStringParameters?: Record<string, string | undefined> | null;
+  pathParameters?: Record<string, string | undefined> | null;
+  headers?: Record<string, string | undefined> | null;
+  requestContext?: {
+    http?: {
+      sourceIp?: string;
+    };
+  };
 }
 
 export interface HttpResponse {
   statusCode: number;
   headers: Record<string, string>;
   body: string;
+}
+
+export interface RateLimitStore {
+  consume(
+    subjectHash: string,
+    windowStart: number,
+    expiresAt: number,
+    limit: number,
+  ): Promise<boolean>;
+}
+
+export interface ConfirmationStore {
+  getIncident(id: string): Promise<IncidentItem | null>;
+  addConfirmation(
+    incident: IncidentItem,
+    deviceHash: string,
+    createdAt: string,
+    severity: Severity,
+  ): Promise<"created" | "duplicate" | "retry" | "not_found">;
+}
+
+export interface NearbyReport {
+  id: string;
+  category: Category;
+  severity: Severity;
+  status: ReportStatus;
+  publicZone: string;
+  distanceMeters: number;
+}
+
+export interface NearbyReportCandidate extends Omit<NearbyReport, "distanceMeters"> {
+  exactLat: number;
+  exactLng: number;
+}
+
+export interface NearbyReportStore {
+  nearby(
+    latitude: number,
+    longitude: number,
+  ): Promise<NearbyReportCandidate[]>;
 }
 
 export function publicReport(item: IncidentItem): PublicReport {

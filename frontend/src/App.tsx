@@ -1,10 +1,18 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
+  CATEGORY_LABELS,
+  confirmPublicReport,
   createPublicReport,
+  getNearbyPublicReports,
+  getPendingReportCount,
   getPublicReports,
   isCommunityVerified,
+  isRetryableReportError,
+  queuePublicReport,
   relativeTime,
+  syncQueuedReports,
   type Category,
+  type NearbyPublicReport,
   type PublicReport,
   type Severity,
 } from "./lib/reports";
@@ -52,9 +60,15 @@ function formatStatus(status: PublicReport["status"]): string {
 function ReportCard({
   report,
   onSelect,
+  onConfirm,
+  isConfirming,
+  isConfirmed,
 }: {
   report: PublicReport;
   onSelect?: (report: PublicReport) => void;
+  onConfirm?: (report: PublicReport) => void;
+  isConfirming?: boolean;
+  isConfirmed?: boolean;
 }) {
   return (
     <article
@@ -83,6 +97,19 @@ function ReportCard({
         {isCommunityVerified(report.confirmationCount) && (
           <span className="verified-badge">Community Verified</span>
         )}
+        {onConfirm && (
+          <button
+            className="text-button confirm-button"
+            type="button"
+            disabled={isConfirming || isConfirmed}
+            onClick={(event) => {
+              event.stopPropagation();
+              onConfirm(report);
+            }}
+          >
+            {isConfirming ? "Confirming…" : isConfirmed ? "Confirmed" : "Confirm report"}
+          </button>
+        )}
         {onSelect && <span className="map-select">View on map</span>}
       </div>
     </article>
@@ -109,6 +136,15 @@ function App() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [theme, setTheme] = useState<"light" | "dark" | "system">("system");
+  const [nearbyReports, setNearbyReports] = useState<NearbyPublicReport[]>([]);
+  const [pendingReportCount, setPendingReportCount] = useState(0);
+  const [confirmingReports, setConfirmingReports] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [confirmedReports, setConfirmedReports] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const syncingReports = useRef(false);
 
   const apiConfigured = Boolean(import.meta.env.VITE_API_BASE_URL?.trim());
 
@@ -127,7 +163,50 @@ function App() {
 
   useEffect(() => {
     void refreshReports();
+    void getPendingReportCount().then(setPendingReportCount).catch((queueError) => {
+      setError(
+        queueError instanceof Error
+          ? queueError.message
+          : "Could not read the offline report queue.",
+      );
+    });
   }, []);
+
+  const syncPendingReports = async () => {
+    if (!apiConfigured || syncingReports.current || !navigator.onLine) return;
+    syncingReports.current = true;
+    try {
+      const result = await syncQueuedReports();
+      setPendingReportCount(result.pendingCount);
+      if (result.reports.length > 0) {
+        setReports((current) => [
+          ...result.reports.filter(
+            (synced) => !current.some((report) => report.id === synced.id),
+          ),
+          ...current,
+        ]);
+        setSuccess(
+          `${result.reports.length} queued ${result.reports.length === 1 ? "report was" : "reports were"} uploaded.`,
+        );
+      }
+    } catch (syncError) {
+      setError(
+        syncError instanceof Error
+          ? syncError.message
+          : "Could not upload a queued report.",
+      );
+      void getPendingReportCount().then(setPendingReportCount);
+    } finally {
+      syncingReports.current = false;
+    }
+  };
+
+  useEffect(() => {
+    if (apiConfigured) void syncPendingReports();
+    const handleOnline = () => void syncPendingReports();
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
+  }, [apiConfigured]);
 
   useEffect(() => {
     if (theme === "system") {
@@ -156,11 +235,31 @@ function App() {
     }
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
-        setLocation({
+        const currentLocation = {
           latitude: coords.latitude,
           longitude: coords.longitude,
-        });
-        setLocationMessage("Location captured. Exact GPS is not kept in this local preview.");
+        };
+        setLocation(currentLocation);
+        setLocationMessage(
+          apiConfigured
+            ? "Exact GPS is sent to the API for private storage; public locations are approximate."
+            : "Exact GPS is not kept in this local preview.",
+        );
+        setNearbyReports([]);
+        if (apiConfigured) {
+          void getNearbyPublicReports(
+            currentLocation.latitude,
+            currentLocation.longitude,
+          )
+            .then(setNearbyReports)
+            .catch((lookupError) => {
+              setLocationMessage(
+                lookupError instanceof Error
+                  ? lookupError.message
+                  : "Nearby reports could not be checked.",
+              );
+            });
+        }
       },
       () => {
         setLocationMessage(
@@ -197,14 +296,37 @@ function App() {
     setError("");
     setSuccess("");
     try {
-      const created = await createPublicReport({
+      const input = {
         category,
         description,
         photo,
         latitude: location.latitude,
         longitude: location.longitude,
-      });
-      setReports(await getPublicReports());
+      };
+      const clientRequestId = crypto.randomUUID();
+      let created: PublicReport | null = null;
+      if (apiConfigured && !navigator.onLine) {
+        const count = await queuePublicReport(input, clientRequestId);
+        setPendingReportCount(count);
+        setSuccess(
+          "Report saved on this device. It will upload when a connection is available.",
+        );
+      } else {
+        try {
+          created = await createPublicReport(input, clientRequestId);
+        } catch (submitError) {
+          if (!apiConfigured || !isRetryableReportError(submitError)) throw submitError;
+          const count = await queuePublicReport(input, clientRequestId);
+          setPendingReportCount(count);
+          setSuccess(
+            "Report saved on this device. It will upload when a connection is available.",
+          );
+        }
+      }
+      if (created) {
+        setReports((current) => [created!, ...current.filter((report) => report.id !== created!.id)]);
+        setSuccess(`Report ${created.id} added.`);
+      }
       setDialogOpen(false);
       setView("feed");
       setCategoryFilter("all");
@@ -214,13 +336,50 @@ function App() {
       setPhotoName("");
       setLocation(null);
       setLocationMessage("");
-      setSuccess(`Report ${created.id} added.`);
+      setNearbyReports([]);
     } catch (submitError) {
       setError(
         submitError instanceof Error ? submitError.message : "Could not submit report.",
       );
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const confirmReport = async (report: PublicReport) => {
+    setError("");
+    setConfirmingReports((current) => new Set(current).add(report.id));
+    try {
+      const result = await confirmPublicReport(report.id);
+      setReports((current) =>
+        current.map((item) =>
+          item.id === report.id
+            ? {
+                ...item,
+                confirmationCount: result.confirmationCount,
+                ...(result.severity ? { severity: result.severity } : {}),
+              }
+            : item,
+        ),
+      );
+      setConfirmedReports((current) => new Set(current).add(report.id));
+      setSuccess(
+        result.alreadyConfirmed
+          ? "This device has already confirmed that report."
+          : "Your confirmation was recorded.",
+      );
+    } catch (confirmError) {
+      setError(
+        confirmError instanceof Error
+          ? confirmError.message
+          : "Could not confirm report.",
+      );
+    } finally {
+      setConfirmingReports((current) => {
+        const next = new Set(current);
+        next.delete(report.id);
+        return next;
+      });
     }
   };
 
@@ -298,6 +457,11 @@ function App() {
                 ? "API data — sample records are individually labelled"
                 : "Sample data — stored only in this browser"}
             </span>
+            {pendingReportCount > 0 && (
+              <span className="pending-note" role="status">
+                {pendingReportCount} report{pendingReportCount === 1 ? "" : "s"} waiting to upload
+              </span>
+            )}
           </div>
 
           <div className="filters" aria-label="Report filters">
@@ -361,7 +525,14 @@ function App() {
                 <p className="empty-state">Loading reports…</p>
               ) : visibleReports.length ? (
                 visibleReports.map((report) => (
-                  <ReportCard key={report.id} report={report} onSelect={selectReport} />
+                  <ReportCard
+                    key={report.id}
+                    report={report}
+                    onSelect={selectReport}
+                    onConfirm={confirmReport}
+                    isConfirming={confirmingReports.has(report.id)}
+                    isConfirmed={confirmedReports.has(report.id)}
+                  />
                 ))
               ) : (
                 <p className="empty-state">No reports match these filters.</p>
@@ -384,7 +555,14 @@ function App() {
                 <div className="selected-report">
                   {(() => {
                     const selected = reports.find((report) => report.id === selectedReport);
-                    return selected ? <ReportCard report={selected} /> : null;
+                    return selected ? (
+                      <ReportCard
+                        report={selected}
+                        onConfirm={confirmReport}
+                        isConfirming={confirmingReports.has(selected.id)}
+                        isConfirmed={confirmedReports.has(selected.id)}
+                      />
+                    ) : null;
                   })()}
                 </div>
               )}
@@ -416,8 +594,10 @@ function App() {
               </button>
             </div>
             <p className="dialog-intro">
-              This local preview keeps report details in your browser. The photo is
-              compressed on this device and is not uploaded.
+              {apiConfigured
+                ? "Your report is sent to the Downstream API and its photo is uploaded to private storage."
+                : "This local preview keeps report details in your browser and does not upload the photo."}{" "}
+              The photo is compressed on this device before submission.
             </p>
             <form onSubmit={submitReport}>
               <label className="form-field">
@@ -472,13 +652,27 @@ function App() {
                   {location ? "Location captured" : "Use my current location"}
                 </button>
                 <span className="field-hint">
-                  Public feed and map show an approximate area. Exact GPS is not retained
-                  in this local preview.
+                  {apiConfigured
+                    ? "Public feed and map show an approximate area. Exact GPS is used for nearby checks and stored privately by the API."
+                    : "Public feed and map show an approximate area. Exact GPS is not retained in this local preview."}
                 </span>
                 {locationMessage && (
                   <span className="field-hint" role="status">
                     {locationMessage}
                   </span>
+                )}
+                {nearbyReports.length > 0 && (
+                  <div className="nearby-matches" role="status">
+                    <strong>
+                      {nearbyReports.length} report{nearbyReports.length === 1 ? "" : "s"} within 50m
+                    </strong>
+                    <span>Nearby reports are suggestions only; you can still submit a separate report.</span>
+                    {nearbyReports.map((nearby) => (
+                      <span key={nearby.id}>
+                        {CATEGORY_LABELS[nearby.category]} · {nearby.distanceMeters}m · {nearby.publicZone}
+                      </span>
+                    ))}
+                  </div>
                 )}
               </div>
               {error && (

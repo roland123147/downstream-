@@ -1,10 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  confirmPublicReport,
   isCommunityVerified,
   isPublicReport,
   relativeTime,
   type PublicReport,
 } from "./reports";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("community confirmation label", () => {
   it("requires at least two confirmations", () => {
@@ -47,6 +52,48 @@ describe("public report response validation", () => {
     expect(isPublicReport({ ...report, exactLat: -17.8317 })).toBe(false);
     expect(isPublicReport({ ...report, photoUrl: "https://example.test/photo" })).toBe(
       false,
+    );
+  });
+});
+
+describe("local sample confirmations", () => {
+  it("counts a device once and updates the saved sample report", async () => {
+    const values = new Map<string, string>([
+      [
+        "downstream.local-preview.reports.v1",
+        JSON.stringify([
+          {
+            id: "SAMPLE-004",
+            category: "sewage",
+            severity: "serious",
+            status: "open",
+            title: "Sample report",
+            description: "",
+            publicZone: "Harare",
+            approximateLat: -17.83,
+            approximateLng: 31.05,
+            confirmationCount: 0,
+            createdAt: new Date().toISOString(),
+            sampleData: true,
+          },
+        ]),
+      ],
+    ]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    });
+
+    expect(await confirmPublicReport("SAMPLE-004")).toEqual({
+      confirmationCount: 1,
+      alreadyConfirmed: false,
+    });
+    expect(await confirmPublicReport("SAMPLE-004")).toEqual({
+      confirmationCount: 1,
+      alreadyConfirmed: true,
+    });
+    expect(isPublicReport(JSON.parse(values.get("downstream.local-preview.reports.v1")!)[0])).toBe(
+      true,
     );
   });
 });

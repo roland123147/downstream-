@@ -33,6 +33,7 @@ Resources:
           - !Ref AppOrigin
         AllowHeaders:
           - content-type
+          - x-device-id
         AllowMethods:
           - GET
           - POST
@@ -47,6 +48,9 @@ Resources:
     Properties:
       TableName: !Sub downstream-incidents-${AWS::StackName}
       BillingMode: PAY_PER_REQUEST
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
       AttributeDefinitions:
         - AttributeName: PK
           AttributeType: S
@@ -170,7 +174,15 @@ Resources:
               Effect: Allow
               Action:
                 - dynamodb:PutItem
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+                - dynamodb:TransactWriteItems
               Resource: !GetAtt IncidentTable.Arn
+            - Sid: FindNearbyIncidents
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub '${IncidentTable.Arn}/index/GeohashIndex'
             - Sid: UploadIncidentPhoto
               Effect: Allow
               Action:
@@ -192,6 +204,76 @@ Resources:
         EntryPoints:
           - src/reports/create.ts
 
+  ConfirmReportFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: src/reports/confirm.handler
+      Runtime: nodejs20.x
+      MemorySize: 128
+      Timeout: 10
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref IncidentTable
+      Policies:
+        - Statement:
+            - Sid: RecordUniqueConfirmation
+              Effect: Allow
+              Action:
+                - dynamodb:TransactWriteItems
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt IncidentTable.Arn
+      Events:
+        ConfirmReport:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ReportsApi
+            Path: /reports/{id}/confirm
+            Method: POST
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Bundle: true
+        Minify: true
+        Target: es2022
+        EntryPoints:
+          - src/reports/confirm.ts
+
+  NearbyReportsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: src/reports/nearby.handler
+      Runtime: nodejs20.x
+      MemorySize: 128
+      Timeout: 10
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref IncidentTable
+      Policies:
+        - Statement:
+            - Sid: FindNearbyReports
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub '${IncidentTable.Arn}/index/GeohashIndex'
+      Events:
+        NearbyReports:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ReportsApi
+            Path: /reports/nearby
+            Method: GET
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Bundle: true
+        Minify: true
+        Target: es2022
+        EntryPoints:
+          - src/reports/nearby.ts
+
   ListReportsFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -209,9 +291,7 @@ Resources:
               Effect: Allow
               Action:
                 - dynamodb:Query
-              Resource:
-                - !GetAtt IncidentTable.Arn
-                - !Sub '${IncidentTable.Arn}/index/PublicFeedIndex'
+              Resource: !Sub '${IncidentTable.Arn}/index/PublicFeedIndex'
       Events:
         ListReports:
           Type: HttpApi

@@ -77,3 +77,51 @@ export function decodeGeohashCenter(geohash: string): {
     longitude: (lngRange[0] + lngRange[1]) / 2,
   };
 }
+
+export function neighboringGeohashes(
+  latitude: number,
+  longitude: number,
+  precision = 7,
+): string[] {
+  encodeGeohash(latitude, longitude, precision);
+  let longitudeBits = 0;
+  let latitudeBits = 0;
+  for (let bit = 0; bit < precision * 5; bit += 1) {
+    if (bit % 2 === 0) longitudeBits += 1;
+    else latitudeBits += 1;
+  }
+  const latitudeStep = 180 / 2 ** latitudeBits;
+  const longitudeStep = 360 / 2 ** longitudeBits;
+  const cells = new Set<string>();
+
+  for (let row = -1; row <= 1; row += 1) {
+    for (let column = -1; column <= 1; column += 1) {
+      const neighborLatitude = Math.max(
+        -90,
+        Math.min(90 - Number.EPSILON, latitude + row * latitudeStep),
+      );
+      const neighborLongitude =
+        ((((longitude + column * longitudeStep + 180) % 360) + 360) % 360) -
+        180;
+      cells.add(encodeGeohash(neighborLatitude, neighborLongitude, precision));
+    }
+  }
+  return [...cells];
+}
+
+export function distanceInMeters(
+  first: { latitude: number; longitude: number },
+  second: { latitude: number; longitude: number },
+): number {
+  const radians = (degrees: number) => (degrees * Math.PI) / 180;
+  const latitudeDelta = radians(second.latitude - first.latitude);
+  const longitudeDelta = radians(second.longitude - first.longitude);
+  const firstLatitude = radians(first.latitude);
+  const secondLatitude = radians(second.latitude);
+  const haversine =
+    Math.sin(latitudeDelta / 2) ** 2 +
+    Math.cos(firstLatitude) *
+      Math.cos(secondLatitude) *
+      Math.sin(longitudeDelta / 2) ** 2;
+  return 6_371_000 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
+}
