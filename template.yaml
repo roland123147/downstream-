@@ -46,14 +46,24 @@ Resources:
         AllowHeaders:
           - content-type
           - x-device-id
+          - authorization
         AllowMethods:
           - GET
           - POST
+          - PATCH
           - OPTIONS
         MaxAge: 300
       DefaultRouteSettings:
         ThrottlingBurstLimit: 30
         ThrottlingRateLimit: 15
+      Auth:
+        Authorizers:
+          CognitoJwtAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${OrganisationUserPool}
+              audience:
+                - !Ref OrganisationUserPoolClient
 
   IncidentTable:
     Type: AWS::DynamoDB::Table
@@ -324,6 +334,79 @@ Resources:
         EntryPoints:
           - src/reports/list.ts
 
+  ListOrganisationReportsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: src/org/reports.handler
+      Runtime: nodejs24.x
+      MemorySize: 128
+      Timeout: 10
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref IncidentTable
+      Policies:
+        - Statement:
+            - Sid: ListOrganisationIncidents
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub '${IncidentTable.Arn}/index/PublicFeedIndex'
+      Events:
+        ListOrganisationReports:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ReportsApi
+            Path: /org/reports
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Bundle: true
+        Minify: true
+        Target: es2022
+        EntryPoints:
+          - src/org/reports.ts
+
+  UpdateOrganisationReportFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: src/org/update.handler
+      Runtime: nodejs24.x
+      MemorySize: 128
+      Timeout: 10
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref IncidentTable
+      Policies:
+        - Statement:
+            - Sid: UpdateOrganisationIncident
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt IncidentTable.Arn
+      Events:
+        UpdateOrganisationReport:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ReportsApi
+            Path: /org/reports/{id}
+            Method: PATCH
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Bundle: true
+        Minify: true
+        Target: es2022
+        EntryPoints:
+          - src/org/update.ts
+
   OrganisationUserPool:
     Type: AWS::Cognito::UserPool
     Properties:
@@ -340,6 +423,63 @@ Resources:
           RequireNumbers: true
           RequireSymbols: true
 
+  OrganisationUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: downstream-organisation-dashboard
+      UserPoolId: !Ref OrganisationUserPool
+      GenerateSecret: false
+      EnableTokenRevocation: true
+      PreventUserExistenceErrors: ENABLED
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows:
+        - code
+      AllowedOAuthScopes:
+        - openid
+        - email
+        - profile
+      SupportedIdentityProviders:
+        - COGNITO
+      CallbackURLs:
+        - !Sub '${AppOrigin}/org/callback'
+        - !If
+          - HasAdditionalAppOrigin
+          - !Sub '${AdditionalAppOrigin}/org/callback'
+          - !Ref AWS::NoValue
+      LogoutURLs:
+        - !Sub '${AppOrigin}/org'
+        - !If
+          - HasAdditionalAppOrigin
+          - !Sub '${AdditionalAppOrigin}/org'
+          - !Ref AWS::NoValue
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 30
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+
+  OrganisationUserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Sub 'downstream-${AWS::AccountId}'
+      UserPoolId: !Ref OrganisationUserPool
+
+  OrganisationAdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: admin
+      Description: Organisation administrators can assign teams and manage statuses.
+      UserPoolId: !Ref OrganisationUserPool
+
+  OrganisationResponderGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: responder
+      Description: Organisation responders can view exact locations and advance statuses.
+      UserPoolId: !Ref OrganisationUserPool
+
 Outputs:
   ReportsApiUrl:
     Description: Public API endpoint
@@ -353,3 +493,9 @@ Outputs:
   OrganisationUserPoolId:
     Description: Cognito organisation user pool
     Value: !Ref OrganisationUserPool
+  OrganisationUserPoolClientId:
+    Description: Cognito public app client ID
+    Value: !Ref OrganisationUserPoolClient
+  OrganisationLoginDomain:
+    Description: Cognito managed login domain
+    Value: !Sub 'https://downstream-${AWS::AccountId}.auth.${AWS::Region}.amazoncognito.com'

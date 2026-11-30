@@ -17,6 +17,15 @@ The public report API currently includes:
 - `POST /reports/{id}/confirm`: records one confirmation per hashed device ID
   and incident. A repeated confirmation returns the existing count without
   incrementing it.
+- `GET /org/reports`: requires a Cognito JWT in the `admin` or `responder`
+  group. It supports category, severity, status, and cursor filters and returns
+  exact coordinates in an explicit field allowlist. It does not return
+  `photoKey` or photo URLs.
+- `PATCH /org/reports/{id}`: requires an organisation JWT. Both roles may move
+  a report forward one step (`open` -> `acknowledged` -> `in_progress` ->
+  `resolved`); only admins may assign a team. Dispatch requires an assigned
+  team. DynamoDB conditional updates prevent stale requests from overwriting a
+  concurrent change.
 
 The report form queues retryable requests in IndexedDB when the API or photo
 upload is unavailable. The queue retains the same client request ID and photo
@@ -40,8 +49,9 @@ The single table stores incidents, confirmations and expiring rate counters:
 Incident indexes:
 
 - `PublicFeedIndex`: `FEED#HARARE` and creation time, for the public feed.
-- `StatusIndex`: `STATUS#<status>` and creation time, reserved for organisation
-  queues.
+- `StatusIndex`: `STATUS#<status>` and creation time, available for status-based
+  access patterns. The current organisation list queries `PublicFeedIndex` to
+  support combined category/severity/status filters.
 - `GeohashIndex`: `GEO#<precision-7-geohash>` and creation time, for nearby
   candidate lookup.
 
@@ -102,16 +112,27 @@ endpoint. No AWS credentials are needed for unit tests or template build.
 The SAM template uses Node.js 24 for Lambda. Review AWS runtime support again
 before future deployments.
 
-## Remaining work and cautions
+## Organisation access and remaining work
+
+The SAM template creates an admin-managed Cognito user pool, a public OAuth
+client for authorization-code + PKCE, and the `admin` and `responder` groups.
+No self-registration is enabled. Both groups can read exact GPS coordinates
+and move report status forward; only `admin` can assign teams. The browser
+stores its access token in session storage and never sends it to the public
+report routes. Summary/export is not yet implemented; no sample statistics are
+shown as live operational values.
 
 - The API validates WGS-84 coordinate ranges but does not enforce an
   authoritative Harare boundary. Agree on and add a boundary dataset before
   public launch.
-- There are no Cognito-protected organisation routes, monthly summaries,
-  alerts, or server-side photo moderation/EXIF verification yet.
+- Monthly summaries, alerts, and server-side photo moderation/EXIF
+  verification are not implemented.
 - The client re-encodes photos to JPEG, removing EXIF in the intended flow.
   Direct callers can bypass that processing. Keep the bucket private and do not
-  expose photo URLs; server-side sanitization is required before organisation
-  photo downloads are added.
+  expose photo URLs; server-side sanitization is required before any
+  organisation photo downloads are added.
 - Node.js 24 is selected for this deployment. Recheck AWS's current runtime
   lifecycle before future deployments.
+- Deployment is currently blocked by AWS Organizations service-control-policy
+  denies for the required Amplify and CloudFormation operations. Do not retry
+  deployment until the AWS administrator updates the policy.

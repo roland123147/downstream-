@@ -17,6 +17,7 @@ import {
   type Severity,
 } from "./lib/reports";
 import { compressPhoto } from "./lib/image";
+import OrganisationApp from "./OrganisationApp";
 
 const ZoneMap = lazy(() => import("./components/ZoneMap"));
 
@@ -116,7 +117,7 @@ function ReportCard({
   );
 }
 
-function App() {
+function CitizenApp() {
   const [reports, setReports] = useState<PublicReport[]>([]);
   const [view, setView] = useState<View>("feed");
   const [categoryFilter, setCategoryFilter] = useState<Category | "all">("all");
@@ -705,4 +706,10 @@ function App() {
   );
 }
 
-export default App;
+export default function App() {
+  return window.location.pathname.startsWith("/org") ? (
+    <OrganisationApp />
+  ) : (
+    <CitizenApp />
+  );
+}

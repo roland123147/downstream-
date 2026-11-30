@@ -6,7 +6,7 @@ sewage overflow, and polluted streams in Harare, Zimbabwe.
 The MVP has two views:
 
 - Public citizen reporting, feed, approximate zone map, confirmations, and offline report queue.
-- Private organisation triage, exact-location map, teams, status workflow, and summaries.
+- Private organisation triage with exact coordinates, admin-only team assignment, and a forward-only status workflow.
 
 The [approved UI plan](PLAN.md) and [interactive prototype](design/Downstream-Interactive-Prototype.html)
 are design references. The prototype uses sample data and is not a deployed application.
@@ -24,8 +24,8 @@ are design references. The prototype uses sample data and is not a deployed appl
 
 - Categories are limited to `flooding_drains`, `sewage`, and `polluted_stream`.
 - Public responses return approximate zones, never exact incident coordinates.
-- Exact GPS and original photos are available only to authenticated organisation users.
-- Photos are private and returned to authorised users through short-lived signed URLs.
+- Exact GPS is available only through the authenticated organisation API.
+- Photos remain private; the current organisation API does not provide photo downloads or URLs.
 - `Community Verified` means at least 2 distinct device confirmations.
 - Automated category hints, if added, are labelled `Suggested`, never `Verified`.
 - Every demo screen and dataset must be explicitly labelled `Sample data`.
@@ -64,6 +64,17 @@ once per report. Retryable offline submissions are held in IndexedDB and synced
 when the browser reconnects. Never expose exact coordinates or private photo
 URLs in public responses.
 
+The organisation dashboard is served at `/org`. To enable sign-in, set
+`VITE_API_BASE_URL`, `VITE_COGNITO_DOMAIN` (the full HTTPS Cognito Hosted UI
+domain), and `VITE_COGNITO_CLIENT_ID` in `frontend/.env.local`. Register the
+current app origin with the Cognito app client for `/org/callback` and `/org`
+logout. Sign-in uses the OAuth authorization-code flow with PKCE and keeps the
+access token in `sessionStorage` only. Responders and admins can view exact
+coordinates and advance statuses; only admins can assign teams. The frontend
+uses role claims only to show controls—the API enforces access. Original photo
+downloads are deliberately disabled until a server-side EXIF-stripping
+pipeline exists.
+
 Run the frontend checks from `frontend/`:
 
 ```powershell
@@ -74,9 +85,12 @@ npm audit
 
 ## Backend checks
 
-The first public API slice is implemented and SAM-buildable, but it has not been
-deployed. The browser remains in local sample mode until `VITE_API_BASE_URL` is
-configured to a deployed or local API endpoint. From `backend/`, install and test:
+The public report API and the Phase 3 organisation endpoints are implemented
+and SAM-buildable, but no AWS deployment has succeeded. AWS Organizations
+service-control policies denied the attempted Amplify and CloudFormation
+operations; no cloud resources were created by those attempts. The browser
+remains in local sample mode until `VITE_API_BASE_URL` is configured to a
+deployed or local API endpoint. From `backend/`, install and test:
 
 ```powershell
 npm install
@@ -134,7 +148,8 @@ Required account configuration is environment-specific:
 - The default allowed origin is `http://127.0.0.1:5173`. Override `AppOrigin` for a deployed frontend.
 - `AdditionalAppOrigin` can add the exact Amplify branch origin while retaining the local preview origin.
 - A budget notification email is supplied through a SAM parameter.
-- Cognito organisation groups and protected dashboard routes are added in a later phase.
+- Cognito `admin` and `responder` groups protect `/org/reports` and
+  `/org/reports/{id}`. Monthly summary/export and alerts are not implemented.
 - The frontend can connect to the API by setting `VITE_API_BASE_URL`; photo uploads use the returned short-lived S3 URL.
 
 ## Verification

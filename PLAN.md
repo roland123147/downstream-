@@ -270,5 +270,10 @@ The prototype's category-suggestion labels and image scan animation are demonstr
 1. Which MapLibre basemap/style and tile provider should be used, and can usage stay within the MVP budget?
 2. What Harare basin and zone values should be used in the real MVP: fixed zone names, geocoded neighbourhoods, or basin polygons?
 3. Should `My Reports` use a private random device ID only, or also provide a more durable anonymous account without login?
-4. Which organisation user groups should access summary/export: both `admin` and `responder`, or only `admin`?
-5. Should the default AWS region remain `eu-west-1` in the first deployment, or may we choose `af-south-1` after checking service and pricing availability?
+
+## Decisions Confirmed During Implementation
+
+- Both `admin` and `responder` can view exact locations and advance the status workflow; only `admin` can assign teams.
+- Monthly summary/export is intended for administrators only. It is not implemented in the current phase.
+- Keep `eu-west-1` as the deployment default unless a later region review confirms service availability and pricing for `af-south-1`.
+- Organisation photo downloads stay disabled until a server-side EXIF-stripping pipeline is implemented.

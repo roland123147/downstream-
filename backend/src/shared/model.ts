@@ -35,6 +35,7 @@ export interface IncidentItem {
   photoKey: string;
   requestFingerprint: string;
   repeatReportCount: number;
+  assignedTeam?: string;
   confirmationCount: number;
   createdAt: string;
   updatedAt: string;
@@ -89,6 +90,11 @@ export interface HttpEvent {
     http?: {
       sourceIp?: string;
     };
+    authorizer?: {
+      jwt?: {
+        claims?: Record<string, unknown>;
+      };
+    };
   };
 }
 
@@ -138,6 +144,44 @@ export interface NearbyReportStore {
   ): Promise<NearbyReportCandidate[]>;
 }
 
+export interface OrgReportFilters extends ReportFilters {
+  status?: ReportStatus;
+  limit: number;
+  cursor?: Record<string, string>;
+}
+
+export interface OrgReportItem {
+  id: string;
+  category: Category;
+  severity: Severity;
+  status: ReportStatus;
+  title: string;
+  description: string;
+  publicZone: string;
+  exactLat: number;
+  exactLng: number;
+  confirmationCount: number;
+  assignedTeam?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrgReportPage {
+  items: IncidentItem[];
+  nextCursor?: Record<string, string>;
+}
+
+export interface OrgReportStore {
+  list(filters: OrgReportFilters): Promise<OrgReportPage>;
+  get(id: string): Promise<IncidentItem | null>;
+  update(
+    incident: IncidentItem,
+    status: ReportStatus,
+    assignedTeam: string | null | undefined,
+    updatedAt: string,
+  ): Promise<IncidentItem | null>;
+}
+
 export function publicReport(item: IncidentItem): PublicReport {
   const approximateLocation = decodeGeohashCenter(item.geohash.slice(0, 7));
   return {
@@ -152,5 +196,23 @@ export function publicReport(item: IncidentItem): PublicReport {
     approximateLng: approximateLocation.longitude,
     confirmationCount: item.confirmationCount,
     createdAt: item.createdAt,
+  };
+}
+
+export function organisationReport(item: IncidentItem): OrgReportItem {
+  return {
+    id: item.id,
+    category: item.category,
+    severity: item.severity,
+    status: item.status,
+    title: item.title,
+    description: item.description,
+    publicZone: item.publicZone,
+    exactLat: item.exactLat,
+    exactLng: item.exactLng,
+    confirmationCount: item.confirmationCount,
+    ...(item.assignedTeam ? { assignedTeam: item.assignedTeam } : {}),
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
   };
 }
