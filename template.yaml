@@ -7,6 +7,10 @@ Parameters:
     Type: String
     Default: http://127.0.0.1:5173
     Description: Exact frontend origin allowed to call the public API and upload photos.
+  AdditionalAppOrigin:
+    Type: String
+    Default: ''
+    Description: Optional second exact frontend origin, such as the Amplify branch URL.
   BudgetAmountUsd:
     Type: Number
     Default: 5
@@ -18,6 +22,10 @@ Parameters:
     Description: Email for AWS Budgets notifications. Leave empty to omit the budget resource.
 
 Conditions:
+  HasAdditionalAppOrigin: !Not
+    - !Equals
+      - !Ref AdditionalAppOrigin
+      - ''
   CreateBudget: !Not
     - !Equals
       - !Ref BudgetNotificationEmail
@@ -31,6 +39,10 @@ Resources:
       CorsConfiguration:
         AllowOrigins:
           - !Ref AppOrigin
+          - !If
+            - HasAdditionalAppOrigin
+            - !Ref AdditionalAppOrigin
+            - !Ref AWS::NoValue
         AllowHeaders:
           - content-type
           - x-device-id
@@ -139,6 +151,10 @@ Resources:
         CorsRules:
           - AllowedOrigins:
               - !Ref AppOrigin
+              - !If
+                - HasAdditionalAppOrigin
+                - !Ref AdditionalAppOrigin
+                - !Ref AWS::NoValue
             AllowedMethods:
               - POST
             AllowedHeaders:

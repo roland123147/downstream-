@@ -132,6 +132,7 @@ been run.
 Required account configuration is environment-specific:
 
 - The default allowed origin is `http://127.0.0.1:5173`. Override `AppOrigin` for a deployed frontend.
+- `AdditionalAppOrigin` can add the exact Amplify branch origin while retaining the local preview origin.
 - A budget notification email is supplied through a SAM parameter.
 - Cognito organisation groups and protected dashboard routes are added in a later phase.
 - The frontend can connect to the API by setting `VITE_API_BASE_URL`; photo uploads use the returned short-lived S3 URL.
@@ -152,6 +153,13 @@ The deployment uses Node.js 24, selected before deployment because Node.js 20
 is approaching its Lambda create-block date. AWS CLI profile `default` must be
 authenticated locally before a change set can be prepared. Review the change
 set before approving execution.
+
+The static Vite frontend is intended for AWS Amplify Hosting manual deployments.
+Build it with `VITE_API_BASE_URL` set to the deployed API URL, then upload the
+contents of `frontend/dist/` as a ZIP through Amplify's manual deployment
+workflow. Add the Amplify branch URL as `AdditionalAppOrigin` so API and S3
+CORS allow both the deployed app and the local preview. The repository does not
+store the API URL or AWS credentials.
 
 ## Data protection caution
 
