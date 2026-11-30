@@ -161,7 +161,7 @@ Resources:
     Properties:
       CodeUri: backend/
       Handler: src/reports/create.handler
-      Runtime: nodejs20.x
+      Runtime: nodejs24.x
       MemorySize: 128
       Timeout: 10
       Environment:
@@ -209,7 +209,7 @@ Resources:
     Properties:
       CodeUri: backend/
       Handler: src/reports/confirm.handler
-      Runtime: nodejs20.x
+      Runtime: nodejs24.x
       MemorySize: 128
       Timeout: 10
       Environment:
@@ -245,7 +245,7 @@ Resources:
     Properties:
       CodeUri: backend/
       Handler: src/reports/nearby.handler
-      Runtime: nodejs20.x
+      Runtime: nodejs24.x
       MemorySize: 128
       Timeout: 10
       Environment:
@@ -279,7 +279,7 @@ Resources:
     Properties:
       CodeUri: backend/
       Handler: src/reports/list.handler
-      Runtime: nodejs20.x
+      Runtime: nodejs24.x
       MemorySize: 128
       Timeout: 10
       Environment:

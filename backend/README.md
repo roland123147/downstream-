@@ -99,8 +99,8 @@ sam build --template-file template.yaml
 
 SAM local API execution additionally requires Docker and a local DynamoDB
 endpoint. No AWS credentials are needed for unit tests or template build.
-The lint command reports the requested Node.js 20 runtime lifecycle warning;
-the basic validation and SAM build are separate checks.
+The SAM template uses Node.js 24 for Lambda. Review AWS runtime support again
+before future deployments.
 
 ## Remaining work and cautions
 
@@ -113,5 +113,5 @@ the basic validation and SAM build are separate checks.
   Direct callers can bypass that processing. Keep the bucket private and do not
   expose photo URLs; server-side sanitization is required before organisation
   photo downloads are added.
-- The requested Node.js 20 Lambda runtime has a lifecycle warning from SAM.
-  Confirm a supported runtime before deploying.
+- Node.js 24 is selected for this deployment. Recheck AWS's current runtime
+  lifecycle before future deployments.

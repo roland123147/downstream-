@@ -15,7 +15,7 @@ are design references. The prototype uses sample data and is not a deployed appl
 
 - `design/` - HTML prototype and future design exports.
 - `frontend/` - Vite, React, TypeScript, and MapLibre citizen preview.
-- `backend/` - Node.js 20 TypeScript report Lambdas and Vitest tests.
+- `backend/` - Node.js 24 TypeScript report Lambdas and Vitest tests.
 - `template.yaml` - AWS SAM infrastructure and HTTP API.
 - `samconfig.toml` - local deployment defaults, including the default AWS region.
 - `PLAN.md` - screens, tokens, components, data, and interactions.
@@ -148,9 +148,10 @@ sam build --template-file template.yaml
 
 Backend logic checks are documented in [backend/README.md](./backend/README.md).
 
-At present, `sam validate --lint` reports the explicit Node.js 20 lifecycle
-warning described above; basic SAM template validation and SAM build are separate
-checks. Do not deploy until the Lambda runtime choice is confirmed.
+The deployment uses Node.js 24, selected before deployment because Node.js 20
+is approaching its Lambda create-block date. AWS CLI profile `default` must be
+authenticated locally before a change set can be prepared. Review the change
+set before approving execution.
 
 ## Data protection caution
 
