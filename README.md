@@ -169,12 +169,13 @@ is approaching its Lambda create-block date. AWS CLI profile `default` must be
 authenticated locally before a change set can be prepared. Review the change
 set before approving execution.
 
-The static Vite frontend is intended for AWS Amplify Hosting manual deployments.
-Build it with `VITE_API_BASE_URL` set to the deployed API URL, then upload the
-contents of `frontend/dist/` as a ZIP through Amplify's manual deployment
-workflow. Add the Amplify branch URL as `AdditionalAppOrigin` so API and S3
-CORS allow both the deployed app and the local preview. The repository does not
-store the API URL or AWS credentials.
+The static citizen frontend deploys to GitHub Pages through
+`.github/workflows/deploy-pages.yml` after changes are pushed to `main`. Enable
+GitHub Pages in the repository settings with **GitHub Actions** as the build
+and deployment source. The public preview uses sample data and browser-local
+storage because no API is deployed. The organisation workspace, sign-in,
+photo uploads, and live reporting require a separately deployed backend and
+configured Cognito client; GitHub Pages does not host those services.
 
 ## Data protection caution
 

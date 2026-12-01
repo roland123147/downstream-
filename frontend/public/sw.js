@@ -1,10 +1,11 @@
 const CACHE_NAME = "downstream-shell-v1";
+const APP_ROOT = new URL("./", self.registration.scope).pathname;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.add("/"))
+      .then((cache) => cache.add(APP_ROOT))
       .then(() => self.skipWaiting()),
   );
 });
@@ -30,8 +31,8 @@ self.addEventListener("fetch", (event) => {
   if (
     request.method !== "GET" ||
     url.origin !== self.location.origin ||
-    url.pathname.startsWith("/reports") ||
-    url.pathname.startsWith("/org")
+    url.pathname.startsWith(`${APP_ROOT}reports`) ||
+    url.pathname.startsWith(`${APP_ROOT}org`)
   ) {
     return;
   }
@@ -42,12 +43,12 @@ self.addEventListener("fetch", (event) => {
         .then((response) => {
           if (response.ok) {
             const copy = response.clone();
-            void caches.open(CACHE_NAME).then((cache) => cache.put("/", copy));
+            void caches.open(CACHE_NAME).then((cache) => cache.put(APP_ROOT, copy));
           }
           return response;
         })
         .catch(async () => {
-          const cached = await caches.match("/");
+          const cached = await caches.match(APP_ROOT);
           if (cached) return cached;
           throw new Error("The Downstream app shell is not available offline.");
         }),

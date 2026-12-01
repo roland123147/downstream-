@@ -14,6 +14,14 @@ The public preview runs at the localhost URL printed by Vite. Without
 `VITE_API_BASE_URL`, it uses clearly labelled sample data and stores local
 preview reports in this browser.
 
+## GitHub Pages
+
+The repository deploys this frontend from `main` using
+`.github/workflows/deploy-pages.yml`. Configure the repository's Pages source
+as **GitHub Actions**. The Pages site is a static citizen preview: it uses
+sample data and browser-local storage until a backend is deployed. Organisation
+sign-in and live reports are not available without the API and Cognito settings.
+
 ## Organisation workspace
 
 Open `/org` to access the Cognito sign-in page. Configure these values in
